@@ -14,6 +14,7 @@ from ..services.providers import DEFAULT_PROVIDER, PROVIDERS
 _logger = logging.getLogger(__name__)
 
 MAX_MESSAGE_CHARS = 20000
+STALE_HOURS = 12   # conversazioni inattive da più ore vengono eliminate
 
 
 class CruiseAssistantController(http.Controller):
@@ -23,6 +24,13 @@ class CruiseAssistantController(http.Controller):
     # ------------------------------------------------------------------
     @http.route('/cruise_assistant', type='http', auth='user', methods=['GET'])
     def chat_page(self, **kw):
+        # Le conversazioni non vengono salvate: la pagina cancella la sua
+        # quando viene chiusa. Qui si rimuovono quelle rimaste (pagina chiusa
+        # senza riuscire ad avvisare il server, o create prima di questa regola).
+        request.env['cruise.assistant.conversation'].search([
+            ('user_id', '=', request.env.uid),
+            ('write_date', '<', fields.Datetime.subtract(fields.Datetime.now(), hours=STALE_HOURS)),
+        ]).unlink()
         return request.render('codestorm_cruise_assistant.chat_page', {
             'user_name': request.env.user.name,
         })
@@ -41,23 +49,13 @@ class CruiseAssistantController(http.Controller):
         conv.check_access('read')
         return conv
 
-    @http.route('/cruise_assistant/conversations', type='jsonrpc', auth='user')
-    def conversations(self):
-        convs = request.env['cruise.assistant.conversation'].search(
-            [('user_id', '=', request.env.uid)], limit=100)
-        return convs.to_summary()
-
-    @http.route('/cruise_assistant/messages', type='jsonrpc', auth='user')
-    def messages(self, conversation_id):
-        conv = self._conversation(conversation_id)
-        return {
-            'conversation': conv.to_summary()[0],
-            'messages': request.env['cruise.assistant.message'].to_client(conv.message_ids),
-        }
-
     @http.route('/cruise_assistant/delete', type='jsonrpc', auth='user')
     def delete(self, conversation_id):
-        self._conversation(conversation_id).unlink()
+        """Chiamata dalla pagina quando viene chiusa: la conversazione non va salvata."""
+        conv = request.env['cruise.assistant.conversation'].browse(int(conversation_id)).exists()
+        if conv:
+            conv.check_access('unlink')
+            conv.unlink()
         return True
 
     @http.route('/cruise_assistant/send', type='jsonrpc', auth='user')

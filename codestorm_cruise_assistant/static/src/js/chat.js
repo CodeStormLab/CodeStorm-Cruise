@@ -3,7 +3,7 @@
 
     const $ = (id) => document.getElementById(id);
     const els = {
-        list: $("ca-conv-list"),
+        picks: $("ca-picks"),
         messages: $("ca-messages"),
         empty: $("ca-empty"),
         form: $("ca-form"),
@@ -13,6 +13,10 @@
         sidebar: $("ca-sidebar"),
         toggle: $("ca-toggle"),
     };
+    // Passaggi del flusso di prenotazione mostrati nella barra laterale.
+    const STEPS = ["Crociera", "Ospiti", "Cabina", "Pacchetti aggiuntivi"];
+    // La conversazione vive solo finché la pagina è aperta: non viene
+    // ricaricata e viene cancellata dal server quando si lascia la pagina.
     let currentId = null;
     let busy = false;
     let rpcId = 0;
@@ -140,7 +144,25 @@
             + "</div></div>";
     }
 
-    const BLOCK_RENDERERS = { cruises: renderCruiseCards, choices: renderChoices, summary: renderSummary };
+    // ```selections: {"Crociera": "...", "Ospiti": "...", ...} con le scelte
+    // fatte finora. Non viene mostrato in chat: aggiorna la barra laterale.
+    function applySelections(escapedJson) {
+        const data = parseBlock(escapedJson);
+        if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+        const picks = {};
+        for (const step of STEPS) {
+            const v = data[step];
+            const value = Array.isArray(v) ? v.map(str).filter(Boolean).join(", ") : str(v);
+            if (value) picks[step] = value;
+        }
+        renderPicks(picks);
+        return "";
+    }
+
+    const BLOCK_RENDERERS = {
+        cruises: renderCruiseCards, choices: renderChoices, summary: renderSummary,
+        selections: applySelections,
+    };
 
     function renderMarkdown(src) {
         const lines = escapeHtml(src).split("\n");
@@ -155,7 +177,7 @@
                 while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
                 i++;
                 const cards = BLOCK_RENDERERS[lang] ? BLOCK_RENDERERS[lang](code.join("\n")) : null;
-                out.push(cards || "<pre><code>" + code.join("\n") + "</code></pre>");
+                out.push(cards !== null ? cards : "<pre><code>" + code.join("\n") + "</code></pre>");
                 continue;
             }
             if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
@@ -230,56 +252,36 @@
         if (!value) els.input.focus();
     }
 
-    async function loadConversations() {
-        const convs = await rpc("/cruise_assistant/conversations");
-        els.list.innerHTML = "";
-        for (const c of convs) {
-            const li = document.createElement("li");
-            if (c.id === currentId) li.className = "active";
-            const name = document.createElement("button");
-            name.type = "button";
-            name.className = "ca-conv-name";
-            name.textContent = c.name;
-            name.title = c.name;
-            name.addEventListener("click", () => openConversation(c.id));
-            const del = document.createElement("button");
-            del.type = "button";
-            del.className = "ca-conv-del";
-            del.title = "Elimina";
-            del.textContent = "✕";
-            del.addEventListener("click", async (ev) => {
-                ev.stopPropagation();
-                if (!confirm("Eliminare questa conversazione?")) return;
-                await rpc("/cruise_assistant/delete", { conversation_id: c.id });
-                if (c.id === currentId) newConversation();
-                loadConversations();
-            });
-            li.append(name, del);
-            els.list.appendChild(li);
+    // Barra laterale: una riga per passaggio, con la scelta fatta o "da scegliere".
+    function renderPicks(picks) {
+        els.picks.innerHTML = "";
+        for (const step of STEPS) {
+            const row = document.createElement("div");
+            row.className = "ca-pick-row " + (picks[step] ? "done" : "empty");
+            const dt = document.createElement("dt");
+            dt.textContent = step;
+            const dd = document.createElement("dd");
+            dd.textContent = picks[step] || "da scegliere";
+            row.append(dt, dd);
+            els.picks.appendChild(row);
         }
     }
 
-    async function openConversation(id) {
-        if (busy) return;
-        const data = await rpc("/cruise_assistant/messages", { conversation_id: id });
-        currentId = id;
-        els.title.textContent = data.conversation.name;
-        clearMessages();
-        data.messages.forEach(addMessage);
-        els.sidebar.classList.remove("open");
-        history.replaceState(null, "", "/cruise_assistant?c=" + id);
-        loadConversations();
-    }
-
-    function newConversation() {
-        if (busy) return;
+    // Lasciando la pagina la conversazione viene cancellata dal server.
+    // keepalive fa completare la richiesta anche mentre la pagina si chiude.
+    function discardConversation() {
+        if (!currentId) return;
+        const id = currentId;
         currentId = null;
-        els.title.textContent = "Cruise Assistant";
-        clearMessages();
-        els.sidebar.classList.remove("open");
-        history.replaceState(null, "", "/cruise_assistant");
-        loadConversations();
-        els.input.focus();
+        try {
+            fetch("/cruise_assistant/delete", {
+                method: "POST",
+                keepalive: true,
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ jsonrpc: "2.0", method: "call", params: { conversation_id: id }, id: ++rpcId }),
+            });
+        } catch (e) { /* la pulizia lato server rimuove comunque le conversazioni inattive */ }
     }
 
     async function sendMessage(text) {
@@ -305,12 +307,8 @@
             }
             userNode.remove();
             res.messages.forEach(addMessage);
-            if (currentId !== res.conversation.id) {
-                currentId = res.conversation.id;
-                history.replaceState(null, "", "/cruise_assistant?c=" + currentId);
-            }
+            currentId = res.conversation.id;
             els.title.textContent = res.conversation.name;
-            loadConversations();
         } catch (e) {
             typing.remove();
             userNode.remove();
@@ -378,8 +376,12 @@
     document.querySelectorAll(".ca-suggestion").forEach((b) =>
         b.addEventListener("click", () => sendMessage(b.textContent)));
 
+    window.addEventListener("pagehide", discardConversation);
+    // Tornando con "Indietro" il browser può ripristinare la pagina dalla
+    // cache, ma la conversazione è già stata cancellata: si riparte da zero.
+    window.addEventListener("pageshow", (ev) => { if (ev.persisted) location.reload(); });
+
     const params = new URLSearchParams(location.search);
-    const initial = parseInt(params.get("c"), 10);
     // Testo dalla home ("Cosa hai in mente?"), via sessionStorage (home.js) o
     // ?q=...: nuova chat con quel testo come primo messaggio dell'utente.
     // Viene consumato subito (storage svuotato, URL ripulito) così un
@@ -390,11 +392,8 @@
         sessionStorage.removeItem("cruise_assistant_pending_message");
     } catch (e) { /* storage non disponibile */ }
     if (!question.trim()) question = params.get("q") || "";
-    if (question.trim()) {
-        history.replaceState(null, "", "/cruise_assistant");
-        loadConversations();
-        sendMessage(question);
-    } else if (initial) openConversation(initial).catch(() => newConversation());
-    else loadConversations();
+    renderPicks({});
+    if (location.search) history.replaceState(null, "", "/cruise_assistant");
+    if (question.trim()) sendMessage(question);
     els.input.focus();
 })();

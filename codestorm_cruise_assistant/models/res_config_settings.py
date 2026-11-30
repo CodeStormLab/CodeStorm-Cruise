@@ -40,6 +40,14 @@ virgola, oppure "none_label" se non seleziona nulla):
 ```summary
 {"title": "...", "cruise_id": 12, "rows": [{"label": "...", "value": "..."}], "note": "..."}
 ```
+- Scelte fatte finora (NON visibile all'utente: aggiorna il riepilogo nella barra \
+laterale). Aggiungilo alla fine del messaggio ogni volta che l'utente dà una risposta \
+valida a un passaggio o cambia una scelta, sempre con lo stato COMPLETO delle scelte \
+(ometti i passaggi non ancora scelti; i pacchetti come lista):
+```selections
+{"Crociera": "Mediterraneo Estate", "Ospiti": "2 ospiti", "Cabina": "Cabina con balcone", \
+"Pacchetti aggiuntivi": ["Free drinks"]}
+```
 
 ## Flusso di prenotazione
 Guida l'utente nella scelta di una crociera con questi passaggi, uno per messaggio e \
