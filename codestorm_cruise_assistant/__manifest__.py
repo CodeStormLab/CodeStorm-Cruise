@@ -23,6 +23,13 @@ Assistente conversazionale per Odoo.
         'views/home_templates.xml',
         'views/menus.xml',
     ],
+    'assets': {
+        'web.assets_backend': [
+            'codestorm_cruise_assistant/static/src/settings/llm_status.js',
+            'codestorm_cruise_assistant/static/src/settings/llm_status.xml',
+            'codestorm_cruise_assistant/static/src/settings/llm_status.scss',
+        ],
+    },
     'application': True,
     'installable': True,
 }

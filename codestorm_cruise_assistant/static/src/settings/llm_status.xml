@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="codestorm_cruise_assistant.LlmStatus">
+        <div class="o_cruise_llm_status w-100">
+            <div t-if="state.loading" class="text-muted">Caricamento…</div>
+            <div t-elif="state.error" class="text-danger" t-esc="state.error"/>
+            <div t-elif="!state.providers.length" class="text-muted">
+                Nessun LLM nel file .env: aggiungi una sezione LLM_&lt;CODICE&gt;_* e ricrea il container.
+            </div>
+            <ul t-else="" class="list-unstyled mb-0">
+                <li t-foreach="state.providers" t-as="p" t-key="p.code"
+                    class="o_cruise_llm_row d-flex align-items-start gap-2 py-1">
+                    <button type="button" class="btn btn-outline-primary o_cruise_llm_btn"
+                            t-att-disabled="p.status === 'running' or p.status === 'nokey'"
+                            t-att-title="'Verifica ' + p.label"
+                            t-on-click="() => this.test(p)">
+                        <i t-att-class="p.status === 'running' ? 'fa fa-spinner fa-spin' : 'fa fa-play'"/>
+                    </button>
+                    <div class="o_cruise_llm_text">
+                        <span class="fw-bold" t-esc="p.label"/>
+                        <span class="text-muted small ms-1" t-esc="'(' + (p.model or 'nessun modello') + ')'"/>
+                        <span t-att-class="'ms-2 ' + statusClass(p)" t-esc="statusText(p)"/>
+                    </div>
+                </li>
+            </ul>
+        </div>
+    </t>
+</templates>

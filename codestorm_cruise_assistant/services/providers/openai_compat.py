@@ -1,16 +1,9 @@
-"""Adattatore per i provider con API compatibile OpenAI Chat Completions
-(Groq, Mistral), tramite l'SDK ``openai``."""
+"""Adattatore per le API di tipo ``openai``: qualsiasi provider compatibile
+con OpenAI Chat Completions (Groq, Mistral, OpenAI...), tramite l'SDK
+``openai``. L'endpoint arriva da LLM_<CODICE>_BASE_URL nel file .env."""
 import json
 
 from ..common import AgentError, Step, ToolCall, key_hint
-from . import PROVIDERS
-
-BASE_URLS = {
-    'groq': 'https://api.groq.com/openai/v1',
-    'mistral': 'https://api.mistral.ai/v1',
-}
-# Provider che vogliono il nome della funzione anche nel messaggio "tool".
-TOOL_NAME_IN_RESULT = {'groq', 'mistral'}
 
 
 def _text(content):
@@ -28,18 +21,16 @@ def _text(content):
 
 
 class OpenAICompatSession:
-    def __init__(self, provider, config, api_key, tools, history, user_text):
+    def __init__(self, info, config, tools, history, user_text):
         try:
             import openai
         except ImportError as e:
             raise AgentError("Il pacchetto Python 'openai' non è installato "
                              "nel container Odoo.") from e
         self.openai = openai
-        self.provider = provider
-        self.label = PROVIDERS[provider]['label']
-        self.prefixes = PROVIDERS[provider]['key_prefixes']
-        self.api_key = api_key
-        self.client = openai.OpenAI(api_key=api_key, base_url=BASE_URLS[provider])
+        self.label = info['label']
+        self.api_key = info['api_key']
+        self.client = openai.OpenAI(api_key=self.api_key, base_url=info['base_url'])
         self.system = config['system_prompt']
         self.messages = list(history) + [{'role': 'user', 'content': user_text}]
 
@@ -49,20 +40,35 @@ class OpenAICompatSession:
             self.request['tools'] = [{'type': 'function', 'function': {
                 'name': t.name, 'description': t.description, 'parameters': t.schema,
             }} for t in tools]
-        # Solo i modelli gpt-oss (Groq) accettano reasoning_effort.
+        # reasoning_effort è accettato solo dai modelli di ragionamento: lo
+        # mandiamo ai gpt-oss, gli altri modelli lo rifiuterebbero.
         if 'gpt-oss' in model:
             self.request['reasoning_effort'] = config['effort']
 
     def _hint(self):
-        return key_hint(self.api_key, self.prefixes)
+        return key_hint(self.api_key)
 
     def step(self):
+        response = self._call(lambda: self.client.chat.completions.create(
+            messages=[{'role': 'system', 'content': self.system}] + self.messages,
+            **self.request))
+        return self._handle(response)
+
+    def ping(self):
+        """Chiamata minima per verificare il servizio: 1 carattere in
+        ingresso e al massimo 1 token in uscita (ragionamento compreso)."""
+        request = {'model': self.request['model'], 'max_tokens': 1,
+                   'messages': [{'role': 'user', 'content': '.'}]}
+        if 'reasoning_effort' in self.request:
+            request['reasoning_effort'] = 'low'
+        self._call(lambda: self.client.chat.completions.create(**request))
+
+    def _call(self, fn):
+        """Esegue la chiamata API traducendo gli errori in AgentError."""
         openai = self.openai
         model = self.request['model']
         try:
-            response = self.client.chat.completions.create(
-                messages=[{'role': 'system', 'content': self.system}] + self.messages,
-                **self.request)
+            return fn()
         except (openai.AuthenticationError, openai.PermissionDeniedError) as e:
             raise AgentError(f"API key {self.label} non valida o senza permessi: "
                              f"{e.message} {self._hint()}") from e
@@ -80,6 +86,7 @@ class OpenAICompatSession:
         except openai.APIConnectionError as e:
             raise AgentError(f"Impossibile contattare l'API {self.label}.") from e
 
+    def _handle(self, response):
         if not response.choices:
             return Step(stop='refusal')
         choice = response.choices[0]
@@ -114,11 +121,12 @@ class OpenAICompatSession:
 
     def add_results(self, results):
         for call, output, is_error in results:
-            message = {'role': 'tool', 'tool_call_id': call.id,
-                       'content': f'Errore: {output}' if is_error else output}
-            if self.provider in TOOL_NAME_IN_RESULT:
-                message['name'] = call.name
-            self.messages.append(message)
+            # "name" non fa parte dello schema OpenAI ma Groq e Mistral lo
+            # usano nei loro esempi; i provider compatibili lo accettano.
+            self.messages.append({
+                'role': 'tool', 'tool_call_id': call.id, 'name': call.name,
+                'content': f'Errore: {output}' if is_error else output,
+            })
 
     def close_interrupted(self, text):
         self.messages.append({'role': 'assistant', 'content': text})

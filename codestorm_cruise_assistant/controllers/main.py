@@ -1,15 +1,16 @@
 import json
 import logging
+import time
 
 from odoo import fields, http
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.http import request
 
 from ..models.res_config_settings import (
     CRUISE_CARDS_PROMPT, DEFAULT_SYSTEM_PROMPT, PARAM_PREFIX,
 )
-from ..services.agent import AgentError, run_turn
-from ..services.providers import DEFAULT_PROVIDER, PROVIDERS
+from ..services.agent import AgentError, ping_provider, run_turn
+from ..services.providers import default_provider, load_providers
 
 _logger = logging.getLogger(__name__)
 
@@ -98,6 +99,48 @@ class CruiseAssistantController(http.Controller):
         }
 
     # ------------------------------------------------------------------
+    # Stato degli LLM (sezione delle impostazioni, solo amministratori)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _check_admin():
+        if not request.env.user.has_group('base.group_system'):
+            raise AccessError("Solo gli amministratori possono verificare gli LLM.")
+
+    @staticmethod
+    def _model_for(code, info):
+        icp = request.env['ir.config_parameter'].sudo()
+        return icp.get_param(PARAM_PREFIX + 'model_' + code) or info['default_model']
+
+    @http.route('/cruise_assistant/llm/list', type='jsonrpc', auth='user')
+    def llm_list(self):
+        """LLM definiti nel file .env (variabili LLM_<CODICE>_*)."""
+        self._check_admin()
+        return [{
+            'code': code,
+            'label': info['label'],
+            'type': info['type'],
+            'model': self._model_for(code, info),
+            'has_key': bool(info['api_key']),
+        } for code, info in load_providers().items()]
+
+    @http.route('/cruise_assistant/llm/test', type='jsonrpc', auth='user')
+    def llm_test(self, code):
+        """Chiamata minima all'LLM indicato per verificarne lo stato."""
+        self._check_admin()
+        info = load_providers().get(code)
+        if not info:
+            return {'ok': False, 'message': "LLM non più presente nel file .env."}
+        start = time.monotonic()
+        try:
+            ping_provider(info, self._model_for(code, info))
+        except AgentError as e:
+            return {'ok': False, 'message': str(e)}
+        except Exception as e:
+            _logger.exception("Cruise assistant: verifica dell'LLM %s fallita", code)
+            return {'ok': False, 'message': f"Errore inatteso: {e}"}
+        return {'ok': True, 'seconds': round(time.monotonic() - start, 1)}
+
+    # ------------------------------------------------------------------
     @staticmethod
     def _config():
         icp = request.env['ir.config_parameter'].sudo()
@@ -105,12 +148,15 @@ class CruiseAssistantController(http.Controller):
         def get(key, default=''):
             return icp.get_param(PARAM_PREFIX + key) or default
 
-        provider = get('provider', DEFAULT_PROVIDER)
-        if provider not in PROVIDERS:
-            provider = DEFAULT_PROVIDER
+        providers = load_providers()
+        provider = get('provider')
+        if provider not in providers:
+            provider = default_provider(providers)
+        if not provider:
+            raise UserError("Nessun LLM configurato: aggiungi le variabili LLM_<CODICE>_* nel file .env.")
         return {
             'provider': provider,
-            'model': get('model_' + provider, PROVIDERS[provider]['default_model']),
+            'model': get('model_' + provider, providers[provider]['default_model']),
             'effort': get('effort', 'medium'),
             'mcp_url': get('mcp_url', 'http://localhost:8069/mcp'),
             'mcp_api_key': get('mcp_api_key'),

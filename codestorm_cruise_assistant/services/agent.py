@@ -1,22 +1,21 @@
 """Loop agentico: LLM configurabile + tool del server MCP di Odoo.
 
 Il processo Odoo fa da client MCP: legge i tool da /mcp, li passa al modello
-scelto nelle impostazioni (Claude, Gemini, Groq o Mistral), esegue
+scelto nelle impostazioni tra quelli definiti nel file .env, esegue
 le chiamate richieste e gli rimanda i risultati finché il modello non termina
 il turno. Le differenze tra provider stanno negli adattatori in ``providers/``.
 """
 import json
 import logging
-import os
 import re
 
 from .common import AgentError, ToolSpec
 from .mcp_client import McpClient, McpError
-from .providers import PROVIDERS, create_session
+from .providers import create_session, load_providers
 
 _logger = logging.getLogger(__name__)
 
-__all__ = ['AgentError', 'run_turn']
+__all__ = ['AgentError', 'ping_provider', 'run_turn']
 
 MAX_ITERATIONS = 20
 MAX_TOOL_RESULT_CHARS = 100_000
@@ -84,13 +83,17 @@ def run_turn(config, history, user_text):
     nel formato del provider in uso.
 
     ``config``: dict con provider, model, effort, system_prompt, mcp_url,
-    mcp_api_key. Le API key sono lette solo dalle variabili d'ambiente
-    (file .env del progetto), una per provider.
+    mcp_api_key. Provider, API key ed endpoint sono definiti solo nelle
+    variabili d'ambiente LLM_<CODICE>_* (file .env del progetto).
     """
     provider = config['provider']
-    info = PROVIDERS.get(provider)
+    info = load_providers().get(provider)
     if not info:
-        raise AgentError(f"Provider LLM sconosciuto: {provider}")
+        raise AgentError(f"Provider LLM '{provider}' non configurato: aggiungi le "
+                         f"variabili LLM_{str(provider).upper()}_* nel file .env.")
+    if not config.get('model'):
+        raise AgentError(f"Nessun modello per {info['label']}: impostalo nelle impostazioni "
+                         f"o in LLM_{provider.upper()}_MODEL nel file .env.")
 
     result = AgentResult()
 
@@ -102,12 +105,11 @@ def run_turn(config, history, user_text):
     except McpError as e:
         raise AgentError(str(e)) from e
 
-    api_key = os.environ.get(info['env'], '').strip()
-    if not api_key:
+    if not info['api_key']:
         raise AgentError(f"API key {info['label']} non configurata: imposta "
                          f"{info['env']} nel file .env e ricrea il container.")
 
-    session = create_session(provider, config, api_key, tools, history, user_text)
+    session = create_session(info, config, tools, history, user_text)
 
     for _ in range(MAX_ITERATIONS):
         step = session.step()
@@ -160,3 +162,14 @@ def run_turn(config, history, user_text):
 
     result.history = session.history()
     return result
+
+
+def ping_provider(info, model):
+    """Verifica che il servizio LLM risponda, con la chiamata più economica
+    possibile (vedi ``ping()`` degli adattatori). Solleva AgentError se no."""
+    if not info['api_key']:
+        raise AgentError(f"API key mancante: imposta {info['env']} nel file .env.")
+    if not model:
+        raise AgentError(f"Nessun modello: imposta LLM_{info['code'].upper()}_MODEL nel file .env.")
+    config = {'model': model, 'effort': 'low', 'system_prompt': ''}
+    create_session(info, config, [], [], '.').ping()

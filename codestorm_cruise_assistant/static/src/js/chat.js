@@ -97,6 +97,14 @@
         return cards.length ? '<div class="ca-cruise-cards ca-interactive">' + cards.join("") + "</div>" : null;
     }
 
+    // Card degli ospiti: "1 ospite" … "4 ospiti" usano static/src/img/passengers_N.jpg.
+    const IMG_BASE = "/codestorm_cruise_assistant/static/src/img/";
+    function guestImage(label) {
+        const m = label.match(/^\s*([1-4])\s+ospit/i);
+        return m ? IMG_BASE + "passengers_" + m[1] + ".jpg" : null;
+    }
+    const isGuestOption = (label) => /ospit/i.test(label);
+
     // ```choices: {"multiple": false, "options": [{"label", "description"?, "icon"?}],
     //              "confirm_label"?, "none_label"?}
     // Scelta singola: il click invia la label. Multipla: le card si
@@ -106,16 +114,25 @@
         const options = data && Array.isArray(data.options) ? data.options : null;
         if (!options) return null;
         const multiple = !!data.multiple;
-        const cards = options.filter((o) => o && str(o.label)).map((o) => {
+        const valid = options.filter((o) => o && str(o.label));
+        // Domanda sugli ospiti: card con foto (anche "Più di 4 ospiti", con sfondo a gradiente).
+        const photo = valid.some((o) => guestImage(str(o.label))) && valid.every((o) => isGuestOption(str(o.label)));
+        const cards = valid.map((o) => {
             const label = escapeHtml(str(o.label));
             const icon = str(o.icon) ? '<span class="ca-choice-icon">' + escapeHtml(str(o.icon)) + "</span>" : "";
             const desc = str(o.description) ? '<small>' + escapeHtml(str(o.description)) + "</small>" : "";
-            return '<button type="button" class="ca-choice' + (multiple ? " ca-toggle-choice" : " ca-pick")
-                + '" data-value="' + label + '">' + icon + '<span class="ca-choice-label">' + label + "</span>"
-                + desc + (multiple ? '<span class="ca-check" aria-hidden="true"></span>' : "") + "</button>";
+            const src = photo ? guestImage(str(o.label)) : null;
+            const img = src ? '<img src="' + src + '" alt="" loading="lazy" onerror="this.remove()">' : "";
+            const body = photo
+                ? img + '<span class="ca-choice-caption">' + icon + '<span class="ca-choice-label">' + label + "</span>" + desc + "</span>"
+                : icon + '<span class="ca-choice-label">' + label + "</span>" + desc;
+            return '<button type="button" class="ca-choice' + (photo ? " ca-choice-photo" : "")
+                + (multiple ? " ca-toggle-choice" : " ca-pick")
+                + '" data-value="' + label + '">' + body
+                + (multiple ? '<span class="ca-check" aria-hidden="true"></span>' : "") + "</button>";
         });
         if (!cards.length) return null;
-        let html = '<div class="ca-choices ca-interactive' + (multiple ? " multiple" : "") + '"'
+        let html = '<div class="ca-choices ca-interactive' + (multiple ? " multiple" : "") + (photo ? " photo" : "") + '"'
             + (multiple ? ' data-none="' + escapeHtml(str(data.none_label) || "Nessuna") + '"' : "") + ">"
             + '<div class="ca-choice-grid">' + cards.join("") + "</div>";
         if (multiple) {

@@ -1,8 +1,6 @@
-import os
-
 from odoo import api, fields, models
 
-from ..services.providers import DEFAULT_PROVIDER, PROVIDERS
+from ..services.providers import default_provider, load_providers
 
 PARAM_PREFIX = 'codestorm_cruise_assistant.'
 
@@ -124,29 +122,18 @@ successivo. È una demo: non creare né modificare record su Odoo per la prenota
 class ResConfigSettings(models.TransientModel):
     _inherit = 'res.config.settings'
 
+    # La lista dei provider viene dal file .env (variabili LLM_<CODICE>_*).
     cruise_assistant_provider = fields.Selection(
-        [(code, p['label']) for code, p in PROVIDERS.items()],
-        'Provider LLM',
+        selection='_selection_cruise_assistant_providers',
+        string='Provider LLM',
         config_parameter=PARAM_PREFIX + 'provider',
-        default=DEFAULT_PROVIDER)
+        default=lambda self: default_provider(load_providers()))
     cruise_assistant_key_status = fields.Char(
         'API key', compute='_compute_cruise_assistant_key_status')
-    cruise_assistant_model_anthropic = fields.Char(
-        'Modello anthropic',
-        config_parameter=PARAM_PREFIX + 'model_anthropic',
-        default=PROVIDERS['anthropic']['default_model'])
-    cruise_assistant_model_gemini = fields.Char(
-        'Modello gemini',
-        config_parameter=PARAM_PREFIX + 'model_gemini',
-        default=PROVIDERS['gemini']['default_model'])
-    cruise_assistant_model_groq = fields.Char(
-        'Modello groq',
-        config_parameter=PARAM_PREFIX + 'model_groq',
-        default=PROVIDERS['groq']['default_model'])
-    cruise_assistant_model_mistral = fields.Char(
-        'Modello mistral',
-        config_parameter=PARAM_PREFIX + 'model_mistral',
-        default=PROVIDERS['mistral']['default_model'])
+    # Modello del provider scelto: salvato per provider (model_<codice>);
+    # se vuoto si usa LLM_<CODICE>_MODEL del file .env.
+    cruise_assistant_model = fields.Char(
+        'Modello', compute='_compute_cruise_assistant_model', store=True, readonly=False)
     cruise_assistant_effort = fields.Selection(
         [('low', 'Low'), ('medium', 'Medium'), ('high', 'High')],
         'Effort',
@@ -168,14 +155,49 @@ class ResConfigSettings(models.TransientModel):
         config_parameter=PARAM_PREFIX + 'system_prompt',
         default=DEFAULT_SYSTEM_PROMPT)
 
+    @api.model
+    def _selection_cruise_assistant_providers(self):
+        return [(code, info['label']) for code, info in load_providers().items()]
+
     @api.depends('cruise_assistant_provider')
     def _compute_cruise_assistant_key_status(self):
+        providers = load_providers()
         for rec in self:
-            info = PROVIDERS.get(rec.cruise_assistant_provider)
-            if not info:
+            info = providers.get(rec.cruise_assistant_provider)
+            if not providers:
+                rec.cruise_assistant_key_status = (
+                    "✘ Nessun LLM configurato: aggiungi le variabili LLM_<CODICE>_* nel file .env")
+            elif not info:
                 rec.cruise_assistant_key_status = ''
-            elif os.environ.get(info['env'], '').strip():
+            elif info['api_key']:
                 rec.cruise_assistant_key_status = f"✔ {info['env']} impostata nel file .env"
             else:
                 rec.cruise_assistant_key_status = (
                     f"✘ {info['env']} mancante: impostala nel file .env e ricrea il container")
+
+    @api.depends('cruise_assistant_provider')
+    def _compute_cruise_assistant_model(self):
+        icp = self.env['ir.config_parameter'].sudo()
+        providers = load_providers()
+        for rec in self:
+            code = rec.cruise_assistant_provider
+            info = providers.get(code)
+            rec.cruise_assistant_model = (
+                (code and icp.get_param(PARAM_PREFIX + 'model_' + code))
+                or (info and info['default_model']) or False)
+
+    def set_values(self):
+        super().set_values()
+        icp = self.env['ir.config_parameter'].sudo()
+        providers = load_providers()
+        for rec in self:
+            code = rec.cruise_assistant_provider
+            if not code:
+                continue
+            info = providers.get(code)
+            model = (rec.cruise_assistant_model or '').strip()
+            # Uguale al valore del .env (o vuoto): non serve salvarlo, così
+            # cambiando LLM_<CODICE>_MODEL nel .env la modifica viene usata.
+            if not model or (info and model == info['default_model']):
+                model = False
+            icp.set_param(PARAM_PREFIX + 'model_' + code, model)

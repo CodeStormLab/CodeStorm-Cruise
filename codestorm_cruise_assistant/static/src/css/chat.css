@@ -144,6 +144,32 @@ body {
 .ca-choice-label { font-weight: 600; font-size: 15px; }
 .ca-choice small { color: var(--ca-muted); font-size: 13px; line-height: 1.35; }
 .ca-choice.selected { border-color: var(--ca-accent); background: color-mix(in srgb, var(--ca-accent) 10%, var(--ca-panel)); }
+
+/* Card con foto (numero di ospiti): immagine a tutta card, testo in basso */
+.ca-choices.photo .ca-choice-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.ca-choice-photo {
+    aspect-ratio: 4 / 5; padding: 0; overflow: hidden; justify-content: flex-end;
+    border-color: transparent; background: linear-gradient(135deg, #115e8c, #0f2b3d);
+}
+.ca-choice-photo img {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top;
+    transition: transform .3s;
+}
+.ca-choice-photo::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(to top, rgba(0,0,0,.75), rgba(0,0,0,0) 55%);
+}
+.ca-choice-caption {
+    position: relative; z-index: 1; display: flex; flex-direction: column; gap: 4px;
+    padding: 12px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.6);
+}
+.ca-choice-photo small { color: rgba(255,255,255,.85); }
+.ca-choice-photo:hover { border-color: transparent; }
+.ca-choice-photo:hover img { transform: scale(1.05); }
+.ca-choice-photo.selected {
+    border-color: var(--ca-accent); box-shadow: 0 0 0 3px var(--ca-accent);
+    background: linear-gradient(135deg, #115e8c, #0f2b3d);
+}
 .ca-check {
     position: absolute; top: 10px; right: 10px; width: 20px; height: 20px;
     border: 2px solid var(--ca-border); border-radius: 5px; background: var(--ca-panel);

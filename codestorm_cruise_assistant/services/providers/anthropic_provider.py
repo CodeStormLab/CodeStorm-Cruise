@@ -1,8 +1,5 @@
-"""Adattatore Anthropic Claude (SDK ``anthropic``)."""
-import os
-
+"""Adattatore per le API di tipo ``anthropic`` (Claude, SDK ``anthropic``)."""
 from ..common import AgentError, Step, ToolCall, key_hint
-from . import PROVIDERS
 
 MAX_TOKENS = 16000
 # Modelli che accettano il fallback server-side sui rifiuti (fallbacks="default").
@@ -13,24 +10,35 @@ FALLBACK_MODELS = {
 FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 
 
+def _detail(err):
+    """Solo il testo dell'errore restituito dall'API, senza il JSON completo."""
+    body = getattr(err, 'body', None)
+    if isinstance(body, dict):
+        message = (body.get('error') or {}).get('message')
+        if message:
+            return message
+    return err.message
+
+
 class AnthropicSession:
-    def __init__(self, provider, config, api_key, tools, history, user_text):
+    def __init__(self, info, config, tools, history, user_text):
         try:
             import anthropic
         except ImportError as e:
             raise AgentError("Il pacchetto Python 'anthropic' non è installato "
                              "nel container Odoo.") from e
         self.anthropic = anthropic
-        self.api_key = api_key
-        self.prefixes = PROVIDERS[provider]['key_prefixes']
+        self.api_key = info['api_key']
 
         # Le key non legate a un workspace (es. service key) richiedono
-        # l'header anthropic-workspace-id: lo prendiamo da ANTHROPIC_WORKSPACE_ID.
+        # l'header anthropic-workspace-id (LLM_<CODICE>_WORKSPACE_ID nel .env).
         headers = {}
-        workspace_id = os.environ.get('ANTHROPIC_WORKSPACE_ID', '').strip()
-        if workspace_id:
-            headers['anthropic-workspace-id'] = workspace_id
-        self.client = anthropic.Anthropic(api_key=api_key, default_headers=headers)
+        if info['workspace_id']:
+            headers['anthropic-workspace-id'] = info['workspace_id']
+        client_kwargs = {'api_key': self.api_key, 'default_headers': headers}
+        if info['base_url']:
+            client_kwargs['base_url'] = info['base_url']
+        self.client = anthropic.Anthropic(**client_kwargs)
 
         self.messages = list(history) + [{'role': 'user', 'content': user_text}]
         model = config['model']
@@ -51,31 +59,45 @@ class AnthropicSession:
             self.request['fallbacks'] = 'default'
 
     def _hint(self):
-        return key_hint(self.api_key, self.prefixes)
+        return key_hint(self.api_key)
+
+    def ping(self):
+        """Chiamata minima per verificare il servizio: 1 carattere in
+        ingresso e al massimo 1 token in uscita."""
+        self._call(lambda: self.client.messages.create(
+            model=self.request['model'], max_tokens=1,
+            messages=[{'role': 'user', 'content': '.'}]))
 
     def step(self):
+        response = self._call(lambda: self.client.beta.messages.create(
+            messages=self.messages, **self.request))
+        return self._handle(response)
+
+    def _call(self, fn):
+        """Esegue la chiamata API traducendo gli errori in AgentError."""
         anthropic = self.anthropic
         try:
-            response = self.client.beta.messages.create(messages=self.messages, **self.request)
+            return fn()
         except anthropic.AuthenticationError as e:
             raise AgentError(f"API key Anthropic non valida. {self._hint()}") from e
         except anthropic.PermissionDeniedError as e:
-            raise AgentError(f"API key Anthropic senza permessi: {e.message} {self._hint()}") from e
+            raise AgentError(f"API key Anthropic senza permessi: {_detail(e)} {self._hint()}") from e
         except anthropic.NotFoundError as e:
-            raise AgentError(f"Modello Claude '{self.request['model']}' non trovato: {e.message}") from e
+            raise AgentError(f"Modello Claude '{self.request['model']}' non trovato: {_detail(e)}") from e
         except anthropic.RateLimitError as e:
             raise AgentError("Limite di richieste Anthropic raggiunto, riprova tra poco.") from e
         except anthropic.BadRequestError as e:
-            msg = f"Richiesta non valida: {e.message}"
-            text = (e.message or '').lower()
+            msg = f"Richiesta non valida: {_detail(e)}"
+            text = msg.lower()
             if 'api key' in text or 'workspace' in text:
                 msg += f" {self._hint()}"
             raise AgentError(msg) from e
         except anthropic.APIStatusError as e:
-            raise AgentError(f"Errore API Anthropic ({e.status_code}): {e.message}") from e
+            raise AgentError(f"Errore API Anthropic ({e.status_code}): {_detail(e)}") from e
         except anthropic.APIConnectionError as e:
             raise AgentError("Impossibile contattare l'API Anthropic.") from e
 
+    def _handle(self, response):
         # Il contenuto va rimandato invariato (thinking, fallback, tool_use...).
         self.messages.append({'role': 'assistant',
                               'content': [b.to_dict() for b in response.content]})

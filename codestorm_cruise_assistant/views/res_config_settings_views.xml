@@ -9,29 +9,25 @@
             <xpath expr="//form" position="inside">
                 <app data-string="Cruise Assistant" string="Cruise Assistant" name="codestorm_cruise_assistant">
                     <block title="Modello LLM" name="cruise_assistant_llm">
-                        <setting string="Provider" help="LLM a cui vengono inviate le richieste. Le API key si impostano solo nel file .env del progetto: ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, MISTRAL_API_KEY.">
+                        <setting string="Provider" help="LLM a cui vengono inviate le richieste. L'elenco, le API key e gli endpoint si configurano solo nel file .env del progetto (una sezione LLM_&lt;CODICE&gt;_* per ogni LLM); dopo una modifica ricrea il container.">
                             <field name="cruise_assistant_provider"/>
                             <div class="text-muted mt-1">
                                 <field name="cruise_assistant_key_status" readonly="1"/>
                             </div>
                         </setting>
-                        <setting string="Modello" help="ID del modello Claude, es. claude-opus-5-5" invisible="cruise_assistant_provider != 'anthropic'">
-                            <field name="cruise_assistant_model_anthropic"/>
+                        <setting string="Modello" help="ID del modello del provider scelto. Se lasci il valore del file .env (LLM_&lt;CODICE&gt;_MODEL) viene seguito anche quando lo cambi lì.">
+                            <field name="cruise_assistant_model"/>
                         </setting>
-                        <setting string="Modello" help="ID del modello Gemini, es. gemini-3.8-flash" invisible="cruise_assistant_provider != 'gemini'">
-                            <field name="cruise_assistant_model_gemini"/>
-                        </setting>
-                        <setting string="Modello" help="ID del modello Groq, es. openai/gpt-oss-120b, llama-3.3-70b-versatile" invisible="cruise_assistant_provider != 'groq'">
-                            <field name="cruise_assistant_model_groq"/>
-                        </setting>
-                        <setting string="Modello" help="ID del modello Mistral, es. mistral-large-latest, mistral-small-latest" invisible="cruise_assistant_provider != 'mistral'">
-                            <field name="cruise_assistant_model_mistral"/>
-                        </setting>
-                        <setting string="Effort" help="Profondità di ragionamento: più alto = risposte più accurate ma più lente e costose. Usato da Claude, Gemini e dai modelli gpt-oss su Groq; ignorato dagli altri.">
+                        <setting string="Effort" help="Profondità di ragionamento: più alto = risposte più accurate ma più lente e costose. Usato dalle API anthropic e gemini e dai modelli gpt-oss con API openai; ignorato dagli altri.">
                             <field name="cruise_assistant_effort"/>
                         </setting>
                         <setting string="Istruzioni di sistema" help="Prompt di sistema dell'assistente.">
                             <field name="cruise_assistant_system_prompt"/>
+                        </setting>
+                    </block>
+                    <block title="Stato degli LLM" name="cruise_assistant_llm_status">
+                        <setting string="LLM configurati nel file .env" help="Il pulsante accanto a ogni LLM invia una richiesta minima (1 carattere, al massimo 1 token di risposta) per verificare che il servizio risponda con la API key e il modello configurati.">
+                            <widget name="cruise_assistant_llm_status"/>
                         </setting>
                     </block>
                     <block title="Server MCP" name="cruise_assistant_mcp">

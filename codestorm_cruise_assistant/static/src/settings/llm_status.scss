@@ -1,0 +1,17 @@
+.o_cruise_llm_status {
+    .o_cruise_llm_btn {
+        // Pulsante quadrato
+        width: 2rem;
+        height: 2rem;
+        padding: 0;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 0.25rem;
+    }
+    .o_cruise_llm_text {
+        padding-top: 0.3rem;
+        overflow-wrap: anywhere;
+    }
+}

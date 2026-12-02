@@ -34,9 +34,14 @@ class Step:
         self.detail = detail
 
 
-def key_hint(api_key, prefixes=()):
+# Prefissi fissi delle key dei provider più comuni: nei messaggi d'errore si
+# mostrano le 3 cifre che li seguono (i più lunghi vanno prima).
+KEY_PREFIXES = ('sk-ant-', 'sk-proj-', 'sk-or-v1-', 'sk-', 'AIza', 'AQ.', 'gsk_', 'csk-', 'xai-')
+
+
+def key_hint(api_key):
     """Prime 3 cifre dopo il prefisso fisso del provider e ultime 3 della key,
     per capire quale key è in uso."""
-    prefix = next((p for p in prefixes if api_key.startswith(p)), '')
+    prefix = next((p for p in KEY_PREFIXES if api_key.startswith(p)), '')
     body = api_key[len(prefix):]
     return f"(key: {prefix}{body[:3]}…{api_key[-3:]})"
